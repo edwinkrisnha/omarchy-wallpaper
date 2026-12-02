@@ -1,0 +1,167 @@
+#!/usr/bin/env bash
+# Fetch a random toplist wallpaper from wallhaven.cc and set it as the
+# Omarchy background.
+#
+#   wallhaven-fetch next <categories> <purity> <range>
+#       categories: 3 bits general/anime/people, e.g. 110
+#       purity:     3 bits sfw/sketchy/nsfw,     e.g. 100
+#       range:      1d | 3d | 1w | 1M | 3M | 6M | 1y
+#     Prints the chosen wallpaper as one JSON line on success.
+#
+#   wallhaven-fetch set-key      Reads an API key from stdin and stores it
+#                                (empty input removes the stored key).
+#   wallhaven-fetch has-key      Exit 0 when an API key is stored.
+#
+# Errors go to stderr as a short machine-readable code on the first line
+# (e.g. "error:nsfw-needs-key"), which the panel translates.
+
+set -euo pipefail
+umask 077
+
+API="https://wallhaven.cc/api/v1/search"
+CONFIG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/omarchy-wallhaven"
+STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/omarchy-wallhaven"
+DATA_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/omarchy-wallhaven"
+KEY_FILE="$CONFIG_DIR/apikey"
+HISTORY_FILE="$STATE_DIR/history"
+CURRENT_FILE="$STATE_DIR/current.json"
+KEEP_FILES=20        # downloaded wallpapers kept on disk
+KEEP_HISTORY=300     # ids remembered to avoid repeats
+MAX_PAGE=40          # deepest toplist page to sample from
+MAX_BYTES=$((60 * 1024 * 1024))
+
+fail() { echo "error:$1" >&2; [[ $# -gt 1 ]] && echo "$2" >&2; exit 1; }
+
+read_key() {
+  [[ -r $KEY_FILE ]] || return 1
+  local key
+  key=$(tr -d '[:space:]' <"$KEY_FILE")
+  [[ $key =~ ^[A-Za-z0-9]{16,64}$ ]] || return 1
+  printf '%s' "$key"
+}
+
+# curl wrapper: HTTPS only, bounded time and size. The API key goes in a
+# header through a config on stdin so it never shows up in argv.
+fetch() {
+  local key
+  if key=$(read_key); then
+    printf 'header = "X-API-Key: %s"\n' "$key" |
+      curl --config - -fsSL --proto '=https' --proto-redir '=https' \
+        --connect-timeout 10 --max-time "${2:-30}" --max-filesize "$MAX_BYTES" "$1"
+  else
+    curl -fsSL --proto '=https' --proto-redir '=https' \
+      --connect-timeout 10 --max-time "${2:-30}" --max-filesize "$MAX_BYTES" "$1"
+  fi
+}
+
+cmd_set_key() {
+  # One line on stdin (the shell keeps stdin open, so don't wait for EOF).
+  local key=""
+  IFS= read -r -t 10 key || true
+  key=$(printf '%s' "${key:0:256}" | tr -d '[:space:]')
+  mkdir -p "$CONFIG_DIR"
+  if [[ -z $key ]]; then
+    rm -f "$KEY_FILE"
+    return 0
+  fi
+  [[ $key =~ ^[A-Za-z0-9]{16,64}$ ]] || fail bad-key
+  printf '%s\n' "$key" >"$KEY_FILE"
+  chmod 600 "$KEY_FILE"
+}
+
+cmd_next() {
+  local categories=${1:-} purity=${2:-} range=${3:-}
+  [[ $categories =~ ^[01]{3}$ && $categories != 000 ]] || fail bad-args "categories: $categories"
+  [[ $purity =~ ^[01]{3}$ && $purity != 000 ]] || fail bad-args "purity: $purity"
+  [[ $range =~ ^(1d|3d|1w|1M|3M|6M|1y)$ ]] || fail bad-args "range: $range"
+  if [[ ${purity:2:1} == 1 ]] && ! read_key >/dev/null; then
+    fail nsfw-needs-key
+  fi
+
+  mkdir -p "$STATE_DIR" "$DATA_DIR"
+  exec 9>"$STATE_DIR/lock"
+  flock -n 9 || fail busy
+
+  local query="categories=$categories&purity=$purity&sorting=toplist&topRange=$range"
+  local first last_page page json
+  first=$(fetch "$API?$query&page=1") || fail network
+  last_page=$(jq -r '.meta.last_page // 0' <<<"$first" 2>/dev/null) || fail bad-response
+  [[ $last_page =~ ^[0-9]+$ ]] || fail bad-response
+  (( last_page > 0 )) || fail no-results
+  (( last_page > MAX_PAGE )) && last_page=$MAX_PAGE
+
+  page=$(( RANDOM % last_page + 1 ))
+  if (( page == 1 )); then
+    json=$first
+  else
+    json=$(fetch "$API?$query&page=$page") || json=$first
+  fi
+
+  # Candidates as TSV, filtered to well-formed ids and image URLs on the
+  # wallhaven CDN; anything else in the response is ignored.
+  local candidates
+  candidates=$(jq -r '
+    .data[]? | select(type == "object")
+    | [ (.id // ""), (.path // ""), (.resolution // ""), (.category // ""),
+        (.purity // ""), ((.file_size // 0) | tostring) ] | @tsv' <<<"$json" 2>/dev/null |
+    awk -F'\t' '
+      $1 ~ /^[a-z0-9]{4,12}$/ &&
+      $2 ~ /^https:\/\/w\.wallhaven\.cc\/full\/[a-z0-9]{2}\/wallhaven-[a-z0-9]{4,12}\.(jpg|png)$/ &&
+      $3 ~ /^[0-9]{2,5}x[0-9]{2,5}$/ &&
+      $6 ~ /^[0-9]+$/ && $6 + 0 <= '"$MAX_BYTES"'
+    ') || true
+  [[ -n $candidates ]] || fail no-results
+
+  # Prefer wallpapers not shown recently; fall back to anything.
+  local fresh=$candidates
+  if [[ -s $HISTORY_FILE ]]; then
+    fresh=$(grep -v -F -w -f "$HISTORY_FILE" <<<"$candidates" || true)
+    [[ -n $fresh ]] || fresh=$candidates
+  fi
+
+  local pick id path resolution category item_purity
+  pick=$(shuf -n 1 <<<"$fresh")
+  IFS=$'\t' read -r id path resolution category item_purity _ <<<"$pick"
+
+  local ext=${path##*.}
+  local target="$DATA_DIR/wallhaven-$id.$ext"
+  if [[ ! -s $target ]]; then
+    local tmp
+    tmp=$(mktemp "$DATA_DIR/.download.XXXXXX")
+    trap 'rm -f "$tmp"' EXIT
+    fetch "$path" 120 >"$tmp" || fail download
+    case "$(file -b --mime-type "$tmp")" in
+      image/jpeg | image/png) ;;
+      *) fail bad-image ;;
+    esac
+    chmod 644 "$tmp"
+    mv -f "$tmp" "$target"
+    trap - EXIT
+  fi
+
+  omarchy-theme-bg-set "$target" >/dev/null 2>&1 || fail set-background
+
+  { echo "$id"; head -n $((KEEP_HISTORY - 1)) "$HISTORY_FILE" 2>/dev/null || true; } >"$HISTORY_FILE.tmp"
+  mv -f "$HISTORY_FILE.tmp" "$HISTORY_FILE"
+
+  # Drop old downloads, but never the one just set.
+  ls -1t "$DATA_DIR"/wallhaven-* 2>/dev/null | tail -n +$((KEEP_FILES + 1)) |
+    { grep -v -F -x "$target" || true; } | xargs -r -d '\n' rm -f --
+
+  local current
+  current=$(jq -cn \
+    --arg id "$id" --arg file "$target" --arg url "https://wallhaven.cc/w/$id" \
+    --arg resolution "$resolution" --arg category "$category" --arg purity "$item_purity" \
+    --argjson time "$(date +%s)" \
+    '{id: $id, file: $file, url: $url, resolution: $resolution, category: $category, purity: $purity, time: $time}')
+  printf '%s\n' "$current" >"$CURRENT_FILE.tmp"
+  mv -f "$CURRENT_FILE.tmp" "$CURRENT_FILE"
+  printf '%s\n' "$current"
+}
+
+case "${1:-}" in
+  next) shift; cmd_next "$@" ;;
+  set-key) cmd_set_key ;;
+  has-key) read_key >/dev/null ;;
+  *) echo "usage: wallhaven-fetch next <categories> <purity> <range> | set-key | has-key" >&2; exit 2 ;;
+esac
