@@ -57,6 +57,11 @@ Item {
     var n = Math.round(Number(setting("intervalMinutes", 60)))
     return isFinite(n) ? Math.max(1, Math.min(1440, n)) : 60
   }
+  readonly property var keepDaysOptions: [1, 3, 7, 14, 30]
+  readonly property int keepDays: {
+    var n = Math.round(Number(setting("keepDays", 7)))
+    return keepDaysOptions.indexOf(n) >= 0 ? n : 7
+  }
 
   function bits(selected, keys) {
     var s = ""
@@ -201,6 +206,7 @@ Item {
       root.lastFailMs = 0
       var c = root.parseCurrent(String(nextOut.text || "").trim())
       if (c) root.current = c
+      Qt.callLater(function() { root.clean(root.keepDays) })
       return
     }
     var m = /^error:([a-z-]+)/.exec(String(nextErr.text || ""))
@@ -254,6 +260,47 @@ Item {
   }
 
   Component.onCompleted: hasKeyProc.running = true
+
+  // ── Download cleanup ─────────────────────────────────────────────────
+  // Hourly, and right after each new wallpaper: delete downloads not on
+  // screen for `keepDays` days. `days` 0 clears everything but the current one.
+  property var storage: null          // { count, bytes } left on disk
+
+  function clean(days) {
+    if (cleanProc.running) return
+    cleanProc.command = ["/usr/bin/timeout", "90", "/usr/bin/bash", root.helperPath, "clean", String(days)]
+    cleanProc.running = true
+  }
+
+  Process {
+    id: cleanProc
+    stdout: StdioCollector { id: cleanOut }
+    onExited: function(exitCode) {
+      if (exitCode !== 0) return
+      try {
+        var s = JSON.parse(String(cleanOut.text || "").trim().slice(0, 256))
+        root.storage = { count: Math.max(0, Number(s.count) || 0), bytes: Math.max(0, Number(s.bytes) || 0) }
+      } catch (e) {}
+    }
+  }
+
+  Timer {
+    interval: 3600000
+    running: true
+    repeat: true
+    triggeredOnStart: true
+    onTriggered: root.clean(root.keepDays)
+  }
+
+  onKeepDaysChanged: clean(keepDays)
+
+  readonly property string storageText: {
+    if (!storage) return strings.t("storage.hint")
+    var mb = storage.bytes / (1024 * 1024)
+    return strings.tn("storage.summary", storage.count)
+      .arg(Commons.I18n.formatNumber(storage.count))
+      .arg(Commons.I18n.formatNumber(mb, mb < 10 ? 1 : 0))
+  }
 
   // ── Panel control ────────────────────────────────────────────────────
   function open() {
@@ -331,7 +378,7 @@ Item {
     open: root.opened
     focusTarget: panelKeys
     contentWidth: popupPanel.fittedContentWidth(Style.space(460))
-    contentHeight: popupPanel.fittedContentHeight(column.implicitHeight, Style.space(820))
+    contentHeight: popupPanel.fittedContentHeight(column.implicitHeight)
 
     Column {
       id: column
@@ -565,6 +612,45 @@ Item {
           value: root.range
           options: root.rangeKeys.map(function(k) { return { value: k, label: strings.t("range." + k) } })
           onChanged: function(v) { if (v !== root.range) root.saveSetting("range", v) }
+        }
+      }
+
+      // ── Downloads ──
+      PanelSectionHeader {
+        width: parent.width
+        text: strings.t("section.downloads")
+        foreground: root.foreground
+        fontFamily: root.fontFamily
+      }
+
+      SettingRow {
+        label: strings.t("setting.keepDays")
+        description: root.storageText
+
+        Dropdown {
+          width: Style.spacing.dropdownWidth
+          showLabel: false
+          fontFamily: root.fontFamily
+          foreground: root.foreground
+          value: String(root.keepDays)
+          options: root.keepDaysOptions.map(function(d) {
+            return { value: String(d), label: strings.tn("keep.days", d).arg(Commons.I18n.formatNumber(d)) }
+          })
+          onChanged: function(v) { if (Number(v) !== root.keepDays) root.saveSetting("keepDays", Number(v)) }
+        }
+      }
+
+      SettingRow {
+        label: strings.t("setting.clear")
+        description: strings.t("setting.clearHint")
+
+        Button {
+          text: strings.t("action.clear")
+          bordered: true
+          enabled: !cleanProc.running && !root.busy && root.storage !== null && root.storage.count > 1
+          foreground: root.foreground
+          fontFamily: root.fontFamily
+          onClicked: root.clean(0)
         }
       }
 

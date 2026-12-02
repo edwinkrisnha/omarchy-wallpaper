@@ -16,7 +16,11 @@ new one now, a link to its wallhaven page, and these settings:
 | Categories    | General, Anime, People (any combination)                       | General    |
 | Purity        | SFW, Sketchy, NSFW (any combination)                           | SFW        |
 | Toplist range | last day, 3 days, week, month, 3 months, 6 months, year        | last month |
+| Keep downloads for | 1, 3, 7, 14, or 30 days                                   | 7 days     |
 | API key       | needed only for NSFW                                           | none       |
+
+The panel also shows how many downloaded wallpapers are on disk and their
+total size, with a **Clear now** button.
 
 ## Requirements
 
@@ -78,6 +82,7 @@ The panel saves settings on the widget's entry in
 | `categories`      | list of `general`, `anime`, `people`         | `["general"]` |
 | `purity`          | list of `sfw`, `sketchy`, `nsfw`             | `["sfw"]`     |
 | `range`           | `1d` `3d` `1w` `1M` `3M` `6M` `1y`           | `"1M"`        |
+| `keepDays`        | `1` `3` `7` `14` `30`                        | `7`           |
 
 ## How it works
 
@@ -98,9 +103,18 @@ The panel saves settings on the widget's entry in
 
 | Path                                         | Contents                                   |
 |----------------------------------------------|--------------------------------------------|
-| `~/.local/share/omarchy-wallhaven/`          | downloaded wallpapers (newest 20 kept)     |
+| `~/.local/share/omarchy-wallhaven/`          | downloaded wallpapers (see cleanup below)  |
 | `~/.local/state/omarchy-wallhaven/`          | current wallpaper and recent history       |
 | `~/.config/omarchy-wallhaven/apikey`         | your API key, if set                       |
+
+### Cleanup
+
+Downloaded wallpapers are deleted once they haven't been on screen for the
+**Keep downloads for** period (7 days by default). Cleanup runs every hour and
+after each new wallpaper, and at most 20 are kept regardless of age. The
+wallpaper on screen is never deleted. **Clear now** deletes all the others
+right away. From a terminal, run `wallhaven-fetch clean <days>` from the plugin
+folder (`0` deletes all but the current one).
 
 ## Security notes
 
