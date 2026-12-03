@@ -89,7 +89,10 @@ cmd_next() {
 
   local query="categories=$categories&purity=$purity&sorting=toplist&topRange=$range"
   local first last_page page json
-  first=$(fetch "$API?$query&page=1") || fail network
+  # curl 6/7: can't resolve or connect, i.e. probably no network at all.
+  first=$(fetch "$API?$query&page=1") || {
+    case $? in 6 | 7) fail offline ;; *) fail network ;; esac
+  }
   last_page=$(jq -r '.meta.last_page // 0' <<<"$first" 2>/dev/null) || fail bad-response
   [[ $last_page =~ ^[0-9]+$ ]] || fail bad-response
   (( last_page > 0 )) || fail no-results

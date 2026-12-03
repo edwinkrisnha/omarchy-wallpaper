@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Layouts
 import Quickshell
 import Quickshell.Io
+import Quickshell.Wayland
 import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
@@ -58,6 +59,8 @@ Item {
     return isFinite(n) ? Math.max(1, Math.min(1440, n)) : 60
   }
   readonly property var keepDaysOptions: [1, 3, 7, 14, 30]
+  readonly property bool pauseWhenAway: settingBool("pauseWhenAway", true)
+  readonly property int awaySeconds: 300
   readonly property int keepDays: {
     var n = Math.round(Number(setting("keepDays", 7)))
     return keepDaysOptions.indexOf(n) >= 0 ? n : 7
@@ -109,7 +112,30 @@ Item {
 
   readonly property real lastChangeMs: current ? current.time * 1000 : 0
   readonly property real dueMs: lastChangeMs + intervalMinutes * 60000
-  readonly property real retryDelayMs: Math.min(intervalMinutes, 5) * 60000
+  property bool offline: false
+  readonly property real retryDelayMs: offline ? 60000 : Math.min(intervalMinutes, 5) * 60000
+
+  // ── Presence ─────────────────────────────────────────────────────────
+  // Changes only happen while someone is at the computer: never while the
+  // session is locked (which also covers waking from suspend/hibernate,
+  // since Omarchy locks before sleeping), and, unless turned off, not after
+  // `awaySeconds` without input. Nothing runs at all while suspended.
+  property bool locked: false
+
+  // Asks whichever lock plugin is active (omarchy.lock or a clone of it).
+  function refreshLocked() {
+    var r = IpcRegistry.call("lock", "isLocked", [])
+    root.locked = r.ran === true && r.output === "true"
+  }
+
+  IdleMonitor {
+    id: idleMonitor
+    enabled: root.pauseWhenAway
+    timeout: root.awaySeconds
+    respectInhibitors: true
+  }
+
+  readonly property bool away: pauseWhenAway && idleMonitor.isIdle
 
   readonly property color foreground: bar ? bar.foreground : Color.foreground
   readonly property color muted: Util.alpha(foreground, 0.72)
@@ -129,9 +155,14 @@ Item {
     return strings.t("status.nextIn").arg(formatInterval(Math.ceil(left / 60000)))
   }
 
+  readonly property bool overdue: nowMs >= dueMs
+
   readonly property string statusText: busy ? strings.t("status.fetching")
     : errorText !== "" ? strings.t("status.error")
     : !autoEnabled ? strings.t("status.paused")
+    : offline ? strings.t("status.offline")
+    : overdue && locked ? strings.t("status.waitLocked")
+    : overdue && away ? strings.t("status.waitAway")
     : countdownText
 
   // ── Current wallpaper (written by the helper) ────────────────────────
@@ -187,7 +218,8 @@ Item {
   }
 
   function maybeRotate() {
-    if (!root.autoEnabled || root.busy) return
+    root.refreshLocked()
+    if (!root.autoEnabled || root.busy || root.locked || root.away) return
     if (root.lastFailMs > 0 && root.nowMs - root.lastFailMs < root.retryDelayMs) return
     if (root.nowMs >= root.dueMs) root.next()
   }
@@ -204,16 +236,24 @@ Item {
     root.nowMs = Date.now()
     if (exitCode === 0) {
       root.lastFailMs = 0
+      root.offline = false
       var c = root.parseCurrent(String(nextOut.text || "").trim())
       if (c) root.current = c
       Qt.callLater(function() { root.clean(root.keepDays) })
       return
     }
-    var m = /^error:([a-z-]+)/.exec(String(nextErr.text || ""))
+    // curl may print its own message first, so match on any line.
+    var m = /^error:([a-z-]+)/m.exec(String(nextErr.text || ""))
     var code = exitCode === 124 ? "timeout" : (m ? m[1] : "unknown")
     // Another bar (other monitor) is already fetching; its result arrives
     // through current.json.
     if (code === "busy") return
+    // No network: not an error, just wait and check again every minute.
+    root.offline = code === "offline"
+    if (root.offline) {
+      root.lastFailMs = root.nowMs
+      return
+    }
     var known = ["nsfw-needs-key", "network", "no-results", "download", "bad-image", "bad-response", "set-background", "timeout"]
     root.errorText = strings.t("error." + (known.indexOf(code) >= 0 ? code : "unknown"))
     root.lastFailMs = root.nowMs
@@ -514,6 +554,18 @@ Item {
           checked: root.autoEnabled
           foreground: root.foreground
           onToggled: root.saveSetting("enabled", !root.autoEnabled)
+        }
+      }
+
+      SettingRow {
+        label: strings.t("setting.pauseWhenAway")
+        description: strings.t("setting.pauseWhenAwayHint")
+        opacity: root.autoEnabled ? 1 : 0.5
+
+        ToggleSwitch {
+          checked: root.pauseWhenAway
+          foreground: root.foreground
+          onToggled: root.saveSetting("pauseWhenAway", !root.pauseWhenAway)
         }
       }
 

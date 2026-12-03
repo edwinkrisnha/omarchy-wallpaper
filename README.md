@@ -12,6 +12,7 @@ new one now, a link to its wallhaven page, and these settings:
 | Setting       | Options                                                        | Default    |
 |---------------|----------------------------------------------------------------|------------|
 | Auto change   | on / off                                                       | on         |
+| Pause while away | skip changes after 5 minutes without input                  | on         |
 | Change every  | 1 minute – 24 hours                                            | 1 hour     |
 | Categories    | General, Anime, People (any combination)                       | General    |
 | Purity        | SFW, Sketchy, NSFW (any combination)                           | SFW        |
@@ -78,6 +79,7 @@ The panel saves settings on the widget's entry in
 | Key               | Type                                         | Default       |
 |-------------------|----------------------------------------------|---------------|
 | `enabled`         | boolean                                      | `true`        |
+| `pauseWhenAway`   | boolean                                      | `true`        |
 | `intervalMinutes` | number, 1–1440                               | `60`          |
 | `categories`      | list of `general`, `anime`, `people`         | `["general"]` |
 | `purity`          | list of `sfw`, `sketchy`, `nsfw`             | `["sfw"]`     |
@@ -96,6 +98,14 @@ The panel saves settings on the widget's entry in
 - The schedule is checked every 15 seconds against the time of the last
   change, so it survives shell restarts and suspend. After a failed fetch it
   waits up to 5 minutes before retrying.
+- Changes only happen while you're at the computer. Nothing runs while
+  suspended or hibernated. While the screen is locked (Omarchy's lock screen,
+  or a clone of it that keeps its `lock isLocked` IPC call), changes wait.
+  With **Pause while away** on, they also wait after 5 minutes without input;
+  idle inhibitors such as video playback count as activity. A change that
+  came due in the meantime happens as soon as you're back.
+- Without a network connection it waits quietly and checks again every
+  minute.
 - Changing the Omarchy theme sets that theme's background; the next scheduled
   change switches back to a Wallhaven wallpaper.
 
