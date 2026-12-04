@@ -45,18 +45,30 @@ read_key() {
   printf '%s' "$key"
 }
 
-# curl wrapper: HTTPS only, bounded time and size. The API key goes in a
-# header through a config on stdin so it never shows up in argv.
-fetch() {
-  local key
+# Common curl options: HTTPS only, bounded time and size, and no redirects.
+# curl re-sends -H headers to whatever host a redirect points at, so neither
+# request follows one; wallhaven's endpoints answer directly.
+CURL_OPTS=(-fsS --proto '=https' --max-redirs 0 --connect-timeout 10 --max-filesize "$MAX_BYTES")
+
+# api_get <url>: the only request that carries the API key, and only to the
+# API origin. The key goes in a header through a config on stdin so it never
+# shows up in argv.
+api_get() {
+  local url=$1 key
+  [[ $url == "$API?"* ]] || fail bad-args "refusing API request to $url"
   if key=$(read_key); then
     printf 'header = "X-API-Key: %s"\n' "$key" |
-      curl --config - -fsSL --proto '=https' --proto-redir '=https' \
-        --connect-timeout 10 --max-time "${2:-30}" --max-filesize "$MAX_BYTES" "$1"
+      curl --config - "${CURL_OPTS[@]}" --max-time 30 -- "$url"
   else
-    curl -fsSL --proto '=https' --proto-redir '=https' \
-      --connect-timeout 10 --max-time "${2:-30}" --max-filesize "$MAX_BYTES" "$1"
+    curl "${CURL_OPTS[@]}" --max-time 30 -- "$url"
   fi
+}
+
+# image_get <url>: unauthenticated download from the wallhaven CDN.
+image_get() {
+  local url=$1
+  [[ $url =~ ^https://w\.wallhaven\.cc/full/ ]] || fail bad-args "refusing download from $url"
+  curl "${CURL_OPTS[@]}" --max-time 120 -- "$url"
 }
 
 cmd_set_key() {
@@ -90,7 +102,7 @@ cmd_next() {
   local query="categories=$categories&purity=$purity&sorting=toplist&topRange=$range"
   local first last_page page json
   # curl 6/7: can't resolve or connect, i.e. probably no network at all.
-  first=$(fetch "$API?$query&page=1") || {
+  first=$(api_get "$API?$query&page=1") || {
     case $? in 6 | 7) fail offline ;; *) fail network ;; esac
   }
   last_page=$(jq -r '.meta.last_page // 0' <<<"$first" 2>/dev/null) || fail bad-response
@@ -102,7 +114,7 @@ cmd_next() {
   if (( page == 1 )); then
     json=$first
   else
-    json=$(fetch "$API?$query&page=$page") || json=$first
+    json=$(api_get "$API?$query&page=$page") || json=$first
   fi
 
   # Candidates as TSV, filtered to well-formed ids and image URLs on the
@@ -137,7 +149,7 @@ cmd_next() {
     local tmp
     tmp=$(mktemp "$DATA_DIR/.download.XXXXXX")
     trap 'rm -f "$tmp"' EXIT
-    fetch "$path" 120 >"$tmp" || fail download
+    image_get "$path" >"$tmp" || fail download
     case "$(file -b --mime-type "$tmp")" in
       image/jpeg | image/png) ;;
       *) fail bad-image ;;

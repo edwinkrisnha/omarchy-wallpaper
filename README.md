@@ -131,6 +131,9 @@ folder (`0` deletes all but the current one).
 - The API key is stored in its own file with mode `0600`, never in
   `shell.json`, and is sent as an `X-API-Key` header through curl's stdin
   config, so it never appears on a command line.
+- The key is sent only to the search API (`https://wallhaven.cc/api/v1/search`).
+  Image downloads are unauthenticated, and no request follows redirects, so
+  the key can't be forwarded to another host.
 - Text from the Wallhaven API is validated before use and shown as plain text.
 - NSFW is off by default and only works with your own API key.
 
