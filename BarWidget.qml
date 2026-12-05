@@ -28,7 +28,11 @@ BarWidget {
   function toggle() { if (panel && panel.toggle) panel.toggle() }
   function next() { if (panel && panel.next) panel.next() }
 
-  implicitWidth: button.implicitWidth
+  // BarIconButton already lays itself out for the bar's orientation. On a
+  // vertical (left/right) bar the slot also spans the bar's full width, so
+  // the whole strip is clickable rather than just the icon; on a horizontal
+  // bar the slot is the icon's own size.
+  implicitWidth: root.vertical ? Math.max(button.implicitWidth, root.barSize) : button.implicitWidth
   implicitHeight: button.implicitHeight
 
   onBarChanged: injectPanel()
