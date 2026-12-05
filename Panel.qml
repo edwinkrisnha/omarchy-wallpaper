@@ -42,7 +42,7 @@ Item {
     }
     if (!Array.isArray(v)) v = fallback
     var out = []
-    for (var i = 0; i < allowed.length; i++)
+    for (let i = 0; i < allowed.length; i++)
       if (v.indexOf(allowed[i]) >= 0) out.push(allowed[i])
     return out.length > 0 ? out : fallback
   }
@@ -68,7 +68,7 @@ Item {
 
   function bits(selected, keys) {
     var s = ""
-    for (var i = 0; i < keys.length; i++) s += selected.indexOf(keys[i]) >= 0 ? "1" : "0"
+    for (let i = 0; i < keys.length; i++) s += selected.indexOf(keys[i]) >= 0 ? "1" : "0"
     return s
   }
 
@@ -81,8 +81,8 @@ Item {
   // Toggles one value of a multi-choice setting; the last one stays on.
   function toggleChoice(key, current, keys, value) {
     var next = []
-    for (var i = 0; i < keys.length; i++) {
-      var on = current.indexOf(keys[i]) >= 0
+    for (let i = 0; i < keys.length; i++) {
+      let on = current.indexOf(keys[i]) >= 0
       if (keys[i] === value) on = !on
       if (on) next.push(keys[i])
     }
@@ -92,7 +92,7 @@ Item {
 
   function nearestStep(minutes) {
     var best = 0
-    for (var i = 1; i < intervalSteps.length; i++)
+    for (let i = 1; i < intervalSteps.length; i++)
       if (Math.abs(intervalSteps[i] - minutes) < Math.abs(intervalSteps[best] - minutes)) best = i
     return best
   }
@@ -137,7 +137,7 @@ Item {
 
   readonly property bool away: pauseWhenAway && idleMonitor.isIdle
 
-  readonly property color foreground: bar ? bar.foreground : Color.foreground
+  readonly property color foreground: bar ? bar.foreground : Commons.Color.foreground
   readonly property color muted: Util.alpha(foreground, 0.72)
   readonly property string fontFamily: bar ? bar.fontFamily : Style.font.family
 
@@ -168,9 +168,9 @@ Item {
   // ── Current wallpaper (written by the helper) ────────────────────────
   function parseCurrent(text) {
     try {
-      var c = JSON.parse(String(text).slice(0, 4096))
+      let c = JSON.parse(String(text).slice(0, 4096))
       if (!c || !/^[a-z0-9]{4,12}$/.test(c.id)) return null
-      var file = String(c.file)
+      let file = String(c.file)
       if (file.indexOf(root.dataDir + "/wallhaven-") !== 0 || !/^[^\n]*\.(jpg|png)$/.test(file)) return null
       return {
         id: c.id,
@@ -237,7 +237,7 @@ Item {
     if (exitCode === 0) {
       root.lastFailMs = 0
       root.offline = false
-      var c = root.parseCurrent(String(nextOut.text || "").trim())
+      let c = root.parseCurrent(String(nextOut.text || "").trim())
       if (c) root.current = c
       Qt.callLater(function() { root.clean(root.keepDays) })
       return
@@ -318,7 +318,7 @@ Item {
     onExited: function(exitCode) {
       if (exitCode !== 0) return
       try {
-        var s = JSON.parse(String(cleanOut.text || "").trim().slice(0, 256))
+        let s = JSON.parse(String(cleanOut.text || "").trim().slice(0, 256))
         root.storage = { count: Math.max(0, Number(s.count) || 0), bytes: Math.max(0, Number(s.bytes) || 0) }
       } catch (e) {}
     }
@@ -507,7 +507,7 @@ Item {
         Rectangle {
           anchors.fill: parent
           visible: root.busy && root.current !== null
-          color: Util.alpha(Color.popups.background, 0.55)
+          color: Util.alpha(Commons.Color.popups.background, 0.55)
           PlainText {
             anchors.centerIn: parent
             text: strings.t("status.fetching")
@@ -534,7 +534,7 @@ Item {
         width: parent.width
         visible: root.errorText !== ""
         text: root.errorText
-        color: Color.urgent
+        color: Commons.Color.urgent
         wrapMode: Text.WordWrap
       }
 
@@ -752,7 +752,7 @@ Item {
           iconText: "\uf1f8"
           tooltipText: strings.t("key.remove")
           foreground: root.foreground
-          hoverColor: Color.urgent
+          hoverColor: Commons.Color.urgent
           enabled: !setKeyProc.running
           onClicked: root.saveKey("")
         }
