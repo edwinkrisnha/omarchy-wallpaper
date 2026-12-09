@@ -49,7 +49,7 @@ BarWidget {
     }
   }
 
-  // omarchy-shell edwin.wallhaven toggle|open|close|next
+  // omarchy-shell edwin.wallhaven toggle|open|close|next|status
   ShellIpc {
     target: "edwin.wallhaven"
 
@@ -57,6 +57,7 @@ BarWidget {
     function close(): void { root.close() }
     function toggle(): void { root.toggle() }
     function next(): void { root.next() }
+    function status(): string { return root.panel ? root.panel.statusJson() : "{}" }
   }
 
   BarIconButton {

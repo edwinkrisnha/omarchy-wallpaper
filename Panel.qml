@@ -90,6 +90,11 @@ Item {
     saveSetting(key, next)
   }
 
+  function commitInterval(index) {
+    let minutes = intervalSteps[Math.max(0, Math.min(intervalSteps.length - 1, index))]
+    if (minutes !== intervalMinutes) saveSetting("intervalMinutes", minutes)
+  }
+
   function nearestStep(minutes) {
     var best = 0
     for (let i = 1; i < intervalSteps.length; i++)
@@ -110,7 +115,13 @@ Item {
   property bool hasKey: false
   readonly property bool busy: nextProc.running
 
-  readonly property real lastChangeMs: current ? current.time * 1000 : 0
+  // When the wallpaper last changed. It only ever moves forward, so a stale
+  // or unreadable current.json can't make a change look overdue and set off
+  // a second one straight after the first.
+  property real lastChangeMs: 0
+  property bool stateLoaded: false
+  function noteChange(ms) { if (ms > lastChangeMs) lastChangeMs = ms }
+  onCurrentChanged: if (current) noteChange(current.time * 1000)
   readonly property real dueMs: lastChangeMs + intervalMinutes * 60000
   property bool offline: false
   readonly property real retryDelayMs: offline ? 60000 : Math.min(intervalMinutes, 5) * 60000
@@ -192,14 +203,21 @@ Item {
     blockLoading: true
     watchChanges: true
     onFileChanged: reload()
-    onLoaded: root.current = root.parseCurrent(text())
+    onLoaded: {
+      let c = root.parseCurrent(text())
+      if (c && (!root.current || c.time >= root.current.time)) root.current = c
+      root.stateLoaded = true
+    }
+    // No current.json yet (first run): nothing has been set, so a change is due.
+    onLoadFailed: root.stateLoaded = true
   }
 
   // ── Rotation ─────────────────────────────────────────────────────────
-  // A coarse tick rather than a one-shot timer, so suspend/resume and
-  // shell restarts pick up an overdue change on their own.
+  // A short tick rather than a one-shot timer, so suspend/resume and shell
+  // restarts pick up an overdue change on their own. Each tick is only a
+  // few comparisons and one in-process call.
   Timer {
-    interval: 15000
+    interval: 5000
     running: true
     repeat: true
     onTriggered: {
@@ -217,8 +235,28 @@ Item {
     onTriggered: root.nowMs = Date.now()
   }
 
+  // A shorter interval can make a change due right away.
+  onIntervalMinutesChanged: Qt.callLater(function() {
+    root.nowMs = Date.now()
+    root.maybeRotate()
+  })
+
+  // For `omarchy-shell edwin.wallhaven status`: why it is or isn't changing.
+  function statusJson() {
+    let t = function(ms) { return ms > 0 ? new Date(ms).toTimeString().slice(0, 8) : "" }
+    return JSON.stringify({
+      stateLoaded: root.stateLoaded, enabled: root.autoEnabled, intervalMinutes: root.intervalMinutes,
+      lastChange: t(root.lastChangeMs), due: t(root.dueMs), now: t(Date.now()),
+      busy: root.busy, locked: root.locked, away: root.away, offline: root.offline,
+      lastFail: t(root.lastFailMs), error: root.errorText
+    })
+  }
+
   function maybeRotate() {
     root.refreshLocked()
+    // Until current.json has been read the last change time is unknown, and
+    // everything would look overdue.
+    if (!root.stateLoaded) return
     if (!root.autoEnabled || root.busy || root.locked || root.away) return
     if (root.lastFailMs > 0 && root.nowMs - root.lastFailMs < root.retryDelayMs) return
     if (root.nowMs >= root.dueMs) root.next()
@@ -239,6 +277,8 @@ Item {
       root.offline = false
       let c = root.parseCurrent(String(nextOut.text || "").trim())
       if (c) root.current = c
+      // Count the change even if its output wasn't readable.
+      root.noteChange(c ? c.time * 1000 : root.nowMs)
       Qt.callLater(function() { root.clean(root.keepDays) })
       return
     }
@@ -602,10 +642,24 @@ Item {
           step: 1
           integer: true
           value: root.nearestStep(root.intervalMinutes)
+          // Remember where the drag is, and save it however the drag ends:
+          // PanelSlider only emits released() on a clean mouse-up (and per
+          // wheel step); if the drag is cancelled, e.g. the layer-shell
+          // window loses the pointer grab, it snaps back and emits nothing.
+          property int pendingIndex: -1
+          onMoved: function(v) { pendingIndex = Math.round(v) }
           onReleased: function(v) {
-            var minutes = root.intervalSteps[Math.max(0, Math.min(root.intervalSteps.length - 1, Math.round(v)))]
-            if (minutes !== root.intervalMinutes) root.saveSetting("intervalMinutes", minutes)
+            pendingIndex = -1
+            root.commitInterval(Math.round(v))
           }
+          // A normal mouse-up clears `dragging` just before it emits
+          // released(), so check one turn later, once released() has run.
+          onDraggingChanged: if (!dragging) Qt.callLater(function() {
+            if (intervalSlider.dragging || intervalSlider.pendingIndex < 0) return
+            let i = intervalSlider.pendingIndex
+            intervalSlider.pendingIndex = -1
+            root.commitInterval(i)
+          })
         }
       }
 

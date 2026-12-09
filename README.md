@@ -66,6 +66,7 @@ omarchy-shell edwin.wallhaven next     # new wallpaper now
 omarchy-shell edwin.wallhaven toggle   # open/close the panel
 omarchy-shell edwin.wallhaven open
 omarchy-shell edwin.wallhaven close
+omarchy-shell edwin.wallhaven status   # why it is or isn't changing (JSON)
 ```
 
 Bind `next` to a key in `~/.config/hypr/bindings.lua` to skip a wallpaper you
@@ -95,7 +96,7 @@ The panel saves settings on the widget's entry in
 - Only image URLs on `https://w.wallhaven.cc/full/` are accepted. Downloads are
   HTTPS-only, capped at 60 MB, and must be a real JPEG or PNG. Nothing
   downloaded is ever executed.
-- The schedule is checked every 15 seconds against the time of the last
+- The schedule is checked every 5 seconds against the time of the last
   change, so it survives shell restarts and suspend. After a failed fetch it
   waits up to 5 minutes before retrying.
 - Changes only happen while you're at the computer. Nothing runs while
